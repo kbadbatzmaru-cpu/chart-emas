@@ -87,6 +87,8 @@ summary{cursor:pointer;font-weight:600;color:var(--sky);padding:8px 0;min-height
       <label for="risk">Risiko per trade (%)</label><input id="risk" type="number" inputmode="decimal" step="0.1" value="0.5">
       <label for="csz">Ukuran kontrak 1 lot (emas biasanya 100, BTC biasanya 1; cek di broker)</label><input id="csz" type="number" inputmode="decimal" value="100">
       <label for="off">Selisih harga (harga broker dikurangi harga app, dalam dolar; 0 jika sama)</label><input id="off" type="number" inputmode="decimal" step="0.01" value="0">
+      <label class="ck"><input type="checkbox" id="vol"> Tampilkan tekanan beli/jual (batang bawah) dan lonjakan volume (titik oranye)</label>
+      <p class="note" id="volnote"></p>
       <div class="note" id="lotinfo"></div>
     </details>
 
@@ -141,7 +143,7 @@ const SYMS = {
 const TFS = ['5m', '15m', '1h', '4h', '1d'];
 let st = { sym: 'XAU', tf: '1h' };
 try { Object.assign(st, JSON.parse(localStorage.getItem('xchart') || '{}')); } catch (e) {}
-let bars = [], ws = null, src = null, zones = [], d1 = [], loadId = 0;
+let bars = [], ws = null, src = null, zones = [], d1 = [], loadId = 0, volSpk = [];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -155,6 +157,9 @@ const chart = LightweightCharts.createChart($('chart'), {
   crosshair: { mode: 0 }
 });
 const cs = chart.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350', wickUpColor: '#26a69a', wickDownColor: '#ef5350', borderVisible: false });
+// histogram tekanan beli/jual (beli - jual per candle) di bagian bawah chart; off secara default
+const vh = chart.addHistogramSeries({ priceScaleId: 'vp', lastValueVisible: false, priceLineVisible: false });
+chart.priceScale('vp').applyOptions({ scaleMargins: { top: 0.86, bottom: 0 }, visible: false });
 const e20 = chart.addLineSeries({ color: '#4fb3e8', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
 const e50 = chart.addLineSeries({ color: '#c9a227', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
 const e200 = chart.addLineSeries({ color: '#ff7a1a', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
@@ -241,6 +246,11 @@ function drawOverlay() {
     g.fillStyle = `rgb(${col})`; g.font = '11px system-ui';
     g.fillText((z.side === 1 ? 'Demand' : 'Supply') + (z.valid ? ' • entry' : ''), x1 + 4, Math.min(y1, y2) - 3);
   }
+  if (st.vol) for (const i of volSpk) {
+    const b = bars[i], x = chart.timeScale().timeToCoordinate(b.time), y = cs.priceToCoordinate(b.h);
+    if (x == null || y == null) continue;
+    g.fillStyle = '#ff7a1a'; g.beginPath(); g.arc(x, y - 9, 4, 0, Math.PI * 2); g.fill();
+  }
 }
 chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawOverlay));
 chart.subscribeCrosshairMove(() => requestAnimationFrame(drawOverlay));
@@ -255,7 +265,24 @@ let ovKey = '';
 })();
 new ResizeObserver(() => requestAnimationFrame(drawOverlay)).observe($('wrap'));
 
+// volume: histogram beli/jual + titik oranye di candle yang volumenya > 2x rata-rata 20 candle terakhir
+function renderVol() {
+  const has = bars.length > 0 && bars[bars.length - 1].v != null;
+  if (!has || !st.vol) vh.setData([]);
+  else vh.setData(bars.filter(b => b.v != null).map(b => { const d = b.bv * 2 - b.v; return { time: b.time, value: d, color: d >= 0 ? 'rgba(38,166,154,0.75)' : 'rgba(239,83,80,0.75)' }; }));
+  volSpk = [];
+  for (let i = 20; has && i < bars.length; i++) {
+    let sum = 0; for (let j = i - 20; j < i; j++) sum += bars[j].v || 0;
+    const avg = sum / 20; if (avg > 0 && bars[i].v > 2 * avg) volSpk.push(i);
+  }
+  const n = volSpk.length ? bars[volSpk[volSpk.length - 1]] : null;
+  const t = n && new Date(n.time * 1000).toISOString().slice(5, 16).replace('T', ' ');
+  $('volnote').textContent = !has ? 'Volume hanya tersedia untuk sumber Binance (PAXG).'
+    : n ? `Lonjakan volume terakhir: ${t} WIB, ${n.bv * 2 > n.v ? 'beli dominan' : 'jual dominan'}.`
+    : 'Belum ada lonjakan volume (di atas 2× rata-rata 20 candle).';
+}
 function analyse() {
+  renderVol();
   if (bars.length < 210) return;
   const c = bars.map(x => x.c), E20 = ema(c, 20), E50 = ema(c, 50), E200 = ema(c, 200), A = atr(bars);
   const L = bars.length - 1, last = bars[L];
@@ -311,7 +338,7 @@ async function getK(s, tf, limit, end) {
   if (s.kind === 'bn') {
     const j = await getJ(`${s.rest}&interval=${tf}&limit=${Math.min(limit, 1000)}${end ? '&endTime=' + (end - 1) : ''}`);
     if (!Array.isArray(j) || !j.length) throw new Error('kosong');
-    return j.map(k => mk(k[0], k[1], k[2], k[3], k[4]));
+    return j.map(k => ({ ...mk(k[0], k[1], k[2], k[3], k[4]), v: +k[5], bv: +k[9] })); // bv = volume beli (taker)
   }
   if (s.kind === 'okx') {
     const u = end ? `https://www.okx.com/api/v5/market/history-candles?instId=${s.inst}&bar=${OKXBAR[tf]}&after=${end}&limit=100`
@@ -391,7 +418,7 @@ function connect(id) {
   const s = src;
   if (s.kind === 'bn') {
     ws = new WebSocket(s.ws + st.tf);
-    ws.onmessage = ev => { const k = JSON.parse(ev.data).k; if (k) applyBar(mk(k.t, k.o, k.h, k.l, k.c), k.x, id); };
+    ws.onmessage = ev => { const k = JSON.parse(ev.data).k; if (k) applyBar(Object.assign(mk(k.t, k.o, k.h, k.l, k.c), { v: +k.v, bv: +k.V }), k.x, id); };
   } else if (s.kind === 'okx') {
     ws = new WebSocket('wss://ws.okx.com:8443/ws/v5/business');
     ws.addEventListener('open', () => { ws.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'candle' + OKXBAR[st.tf], instId: s.inst }] })); pingT = setInterval(() => ws && ws.readyState === 1 && ws.send('ping'), 25000); });
@@ -677,6 +704,8 @@ $('tl').addEventListener('click', e => {
 
 if (st.sym === 'BTC') { $('cost').value = 20; $('csz').value = 1; }
 $('off').value = st.off || 0;
+$('vol').checked = !!st.vol;
+$('vol').addEventListener('change', () => { st.vol = $('vol').checked; try { localStorage.setItem('xchart', JSON.stringify(st)); } catch (e) {} renderVol(); drawOverlay(); });
 $('off').addEventListener('change', () => { st.off = +$('off').value || 0; try { localStorage.setItem('xchart', JSON.stringify(st)); } catch (e) {} load(); });
 load(); if (st.view === 'tv') setView('tv');
 }
