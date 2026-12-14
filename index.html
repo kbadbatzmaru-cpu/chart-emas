@@ -26,7 +26,7 @@ header h1{font-size:18px;margin:0 12px 0 0}
 main{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:calc(100vh - 62px)}
 #wrap{position:relative}
 #chart{position:absolute;inset:0}
-#ov{position:absolute;inset:0;pointer-events:none;z-index:3}
+#ov{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:3}
 #tv{position:absolute;inset:0;width:100%;height:100%;border:0;z-index:4}
 aside{border-left:1px solid var(--line);overflow-y:auto;padding:12px;background:var(--panel)}
 aside h2{font-size:14px;margin:16px 0 6px;color:var(--sky)}
@@ -212,6 +212,8 @@ function lotFor(risk) {
 
 function drawOverlay() {
   const cv = $('ov'), w = $('wrap'), dpr = devicePixelRatio || 1;
+  // CSS size must match the chart box; otherwise the canvas is stretched by devicePixelRatio and overlay drifts from the candles
+  cv.style.width = w.clientWidth + 'px'; cv.style.height = w.clientHeight + 'px';
   cv.width = w.clientWidth * dpr; cv.height = w.clientHeight * dpr;
   const g = cv.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, cv.width, cv.height);
   const right = chart.timeScale().width();
