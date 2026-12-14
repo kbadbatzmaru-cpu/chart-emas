@@ -241,6 +241,15 @@ function drawOverlay() {
 }
 chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawOverlay));
 chart.subscribeCrosshairMove(() => requestAnimationFrame(drawOverlay));
+// Redraw zones/$50 lines whenever the visible price or time range changes (price-axis drag and vertical zoom
+// fire no chart event), so boxes stay locked to their price and bar positions.
+let ovKey = '';
+(function ovLoop() {
+  const r = chart.timeScale().getVisibleLogicalRange(), w = $('wrap');
+  const key = [r && r.from, r && r.to, w.clientWidth, w.clientHeight, cs && cs.coordinateToPrice(0), cs && cs.coordinateToPrice(w.clientHeight), bars.length, zones.length, zones[0] && zones[0].k, st.sym, st.tf].join('|');
+  if (key !== ovKey) { ovKey = key; drawOverlay(); }
+  requestAnimationFrame(ovLoop);
+})();
 new ResizeObserver(() => requestAnimationFrame(drawOverlay)).observe($('wrap'));
 
 function analyse() {
