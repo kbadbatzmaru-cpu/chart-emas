@@ -86,6 +86,7 @@ summary{cursor:pointer;font-weight:600;color:var(--sky);padding:8px 0;min-height
       <label for="bal">Saldo akun cent (USC)</label><input id="bal" type="number" inputmode="decimal" value="12000">
       <label for="risk">Risiko per trade (%)</label><input id="risk" type="number" inputmode="decimal" step="0.1" value="0.5">
       <label for="csz">Ukuran kontrak 1 lot (emas biasanya 100, BTC biasanya 1; cek di broker)</label><input id="csz" type="number" inputmode="decimal" value="100">
+      <label for="off">Selisih harga (harga broker dikurangi harga app, dalam dolar; 0 jika sama)</label><input id="off" type="number" inputmode="decimal" step="0.01" value="0">
       <div class="note" id="lotinfo"></div>
     </details>
 
@@ -294,7 +295,9 @@ function swing() {
   ].map(r => `<div class="row"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
 }
 
-const mk = (t, o, h, l, c) => ({ t, time: Math.floor(t / 1000) + WIB, o: +o, h: +h, l: +l, c: +c });
+// selisih harga: tambahkan ke semua harga supaya sama dengan harga broker Anda (disimpan di browser, default 0)
+const OFS = () => +st.off || 0;
+const mk = (t, o, h, l, c) => ({ t, time: Math.floor(t / 1000) + WIB, o: +o + OFS(), h: +h + OFS(), l: +l + OFS(), c: +c + OFS() });
 const TFMS = { '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5 };
 const OKXBAR = { '5m': '5m', '15m': '15m', '1h': '1H', '4h': '4H', '1d': '1Dutc' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -673,6 +676,8 @@ $('tl').addEventListener('click', e => {
 });
 
 if (st.sym === 'BTC') { $('cost').value = 20; $('csz').value = 1; }
+$('off').value = st.off || 0;
+$('off').addEventListener('change', () => { st.off = +$('off').value || 0; try { localStorage.setItem('xchart', JSON.stringify(st)); } catch (e) {} load(); });
 load(); if (st.view === 'tv') setView('tv');
 }
 </script>
