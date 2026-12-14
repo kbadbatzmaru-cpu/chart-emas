@@ -122,14 +122,18 @@ summary{cursor:pointer;font-weight:600;color:var(--sky);padding:8px 0;min-height
 {
 const WIB = 7 * 3600;
 const BN_F = 'https://fapi.binance.com/fapi/v1/klines?symbol=', BN_S = 'https://api.binance.com/api/v3/klines?symbol=';
+// binance.vision = Binance's public market-data mirror; reachable where binance.com is blocked by the ISP (e.g. Indonesia)
+const BN_V = 'https://data-api.binance.vision/api/v3/klines?symbol=';
 const SYMS = {
   XAU: { label: 'XAUUSD', dec: 2, tv: 'OANDA:XAUUSD', sources: [
     { kind: 'bn', rest: BN_F + 'XAUUSDT', ws: 'wss://fstream.binance.com/ws/xauusdt@kline_', name: 'Binance XAUUSDT' },
     { kind: 'okx', inst: 'XAU-USDT-SWAP', name: 'OKX XAU-USDT' },
+    { kind: 'bn', rest: BN_V + 'PAXGUSDT', ws: 'wss://data-stream.binance.vision/ws/paxgusdt@kline_', name: 'Binance PAXG via binance.vision (token emas)' },
     { kind: 'bn', rest: BN_S + 'PAXGUSDT', ws: 'wss://stream.binance.com:9443/ws/paxgusdt@kline_', name: 'Binance PAXG (token emas)' },
     { kind: 'cb', prod: 'PAXG-USD', name: 'Coinbase PAXG (token emas)' } ] },
   BTC: { label: 'BTCUSD', dec: 1, tv: 'BITSTAMP:BTCUSD', sources: [
     { kind: 'bn', rest: BN_S + 'BTCUSDT', ws: 'wss://stream.binance.com:9443/ws/btcusdt@kline_', name: 'Binance BTCUSDT' },
+    { kind: 'bn', rest: BN_V + 'BTCUSDT', ws: 'wss://data-stream.binance.vision/ws/btcusdt@kline_', name: 'Binance BTCUSDT via binance.vision' },
     { kind: 'okx', inst: 'BTC-USDT', name: 'OKX BTC-USDT' },
     { kind: 'cb', prod: 'BTC-USD', name: 'Coinbase BTC-USD' } ] }
 };
@@ -348,7 +352,7 @@ async function load() {
   }
   if (id !== loadId) return;
   if (!bars.length) {
-    $('status').innerHTML = 'Semua sumber gagal. Pastikan file dibuka di Chrome/Safari (bukan pratinjau di aplikasi Claude). <span class="note">' + esc(errs.join(' · ')) + '</span>';
+    $('status').innerHTML = 'Semua sumber gagal. Cek koneksi internet lalu refresh. Kalau masih gagal, coba matikan mode hemat data atau ganti jaringan (Wi-Fi/seluler). <span class="note">' + esc(errs.join(' · ')) + '</span>';
     return;
   }
   cs.setData(bars.map(x => ({ time: x.time, open: x.o, high: x.h, low: x.l, close: x.c })));
