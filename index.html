@@ -92,6 +92,14 @@ summary{cursor:pointer;font-weight:600;color:var(--sky);padding:8px 0;min-height
     <button class="btn" id="copy">Salin analisis untuk dikirim ke Claude</button>
     <div class="note" id="copied"></div>
 
+    <details id="d-cal"><summary>Samakan harga dengan TradingView <span id="calsum" class="note"></span></summary>
+      <p class="note">Chart ini memakai harga PAXG (token emas), jadi bisa selisih beberapa dolar dari XAUUSD di TradingView/broker. Ketik harga XAUUSD yang sedang tampil di TradingView, lalu tekan Samakan. Semua harga, zona, SL dan TP ikut bergeser.</p>
+      <label for="tvp">Harga XAUUSD di TradingView sekarang</label><input id="tvp" type="number" inputmode="decimal" step="0.01" placeholder="contoh 4321.50">
+      <button class="btn" id="calbtn">Samakan</button>
+      <label class="ck"><input type="checkbox" id="autocal"> Samakan otomatis ke harga spot XAUUSD tiap 5 menit (gold-api.com)</label>
+      <p class="note" id="calnote"></p>
+    </details>
+
     <details id="d-lot"><summary>Saldo &amp; risiko (untuk hitung lot)</summary>
       <label for="bal">Saldo akun cent (USC)</label><input id="bal" type="number" inputmode="decimal" value="12000">
       <label for="risk">Risiko per trade (%)</label><input id="risk" type="number" inputmode="decimal" step="0.1" value="0.5">
@@ -318,7 +326,7 @@ function analyse() {
       <div class="note">Risiko ${fx(z.risk)} · lot cent ${lot >= 0.01 ? lot.toFixed(2) : '<0,01 (lewati)'} · umur ${z.age} candle</div></div>`;
   }).join('') : '<p class="note">Tidak ada zona yang belum tersentuh di dekat harga.</p>';
   $('lotinfo').textContent = `Risiko = ${fx((+$('bal').value || 0) * (+$('risk').value || 0) / 100)} USC. Lot = risiko ÷ (jarak SL × ukuran kontrak), untuk akun cent.`;
-  drawOverlay(); renderVerdict(); confluence();
+  drawOverlay(); renderVerdict(); try { confluence(); } catch (e) { console.error('konfirmasi', e); }
 }
 
 function swing() {
@@ -408,14 +416,30 @@ async function load() {
   }
   cs.setData(bars.map(x => ({ time: x.time, open: x.o, high: x.h, low: x.l, close: x.c })));
   chart.timeScale().scrollToRealTime();
-  analyse(); swing(); tick(); runBT();
-  connect(id); rnLive();
+  try { analyse(); swing(); tick(); runBT(); } catch (e) { console.error(e); }
+  connect(id); startPoll(id); rnLive(); if (!autoCalDone) { autoCalDone = true; setTimeout(autoCal, 500); }
 }
 
 function tick() { const l = bars[bars.length - 1]; if (l) $('price').textContent = SYMS[st.sym].label + ' ' + fx(l.c); }
 
-let pingT = null;
-function stopLive() { if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} ws = null; } clearInterval(pingT); }
+let autoCalDone = false, pingT = null, pollT = null, lastMsg = 0, lastPoll = 0;
+function stopLive() { if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} ws = null; } clearInterval(pingT); clearInterval(pollT); }
+// Cadangan: kalau WebSocket diam > 12 detik (diblokir provider / putus), ambil candle terbaru lewat REST tiap 5 detik
+function startPoll(id) {
+  clearInterval(pollT); lastMsg = Date.now(); let busy = false;
+  pollT = setInterval(async () => {
+    if (id !== loadId || busy || Date.now() - lastMsg < 12000 || !bars.length) return;
+    busy = true;
+    try {
+      const k = await getK(src, st.tf, 2); if (id !== loadId || !k.length) return;
+      const last = bars[bars.length - 1], cur = k[k.length - 1], prev = k[k.length - 2];
+      if (cur.time > last.time && prev && prev.time === last.time) applyBar(prev, true, id);
+      applyBar(cur, false, id);
+      lastPoll = Date.now(); $('status').textContent = 'Live (cadangan REST tiap 5 detik) · ' + src.name;
+    } catch (e) { $('status').textContent = 'Koneksi harga bermasalah, mencoba lagi…'; }
+    finally { busy = false; }
+  }, 5000);
+}
 function applyBar(b, closed, id) {
   if (id !== loadId) return;
   const last = bars[bars.length - 1];
@@ -449,7 +473,8 @@ function connect(id) {
     };
   }
   ws.addEventListener('open', () => { $('status').textContent = 'Live · ' + s.name; });
-  ws.onclose = () => { clearInterval(pingT); if (id === loadId) { $('status').textContent = 'Terputus, menyambung ulang…'; setTimeout(() => id === loadId && connect(id), 3000); } };
+  ws.addEventListener('message', () => { if (Date.now() - lastMsg > 12000) $('status').textContent = 'Live · ' + s.name; lastMsg = Date.now(); });
+  ws.onclose = () => { clearInterval(pingT); if (id === loadId) { if (Date.now() - lastPoll > 10000) $('status').textContent = 'Terputus, menyambung ulang…'; setTimeout(() => id === loadId && connect(id), 3000); } };
 }
 
 // TradingView view: real broker prices, but no automatic analysis or backtest
@@ -816,7 +841,33 @@ if (st.sym === 'BTC') { $('cost').value = 20; $('csz').value = 1; }
 $('off').value = st.off || 0;
 $('vol').checked = !!st.vol;
 $('vol').addEventListener('change', () => { st.vol = $('vol').checked; try { localStorage.setItem('xchart', JSON.stringify(st)); } catch (e) {} renderVol(); drawOverlay(); });
-$('off').addEventListener('change', () => { st.off = +$('off').value || 0; try { localStorage.setItem('xchart', JSON.stringify(st)); } catch (e) {} load(); });
+function setOff(v) { st.off = Math.round(v * 100) / 100; $('off').value = st.off; try { localStorage.setItem('xchart', JSON.stringify(st)); } catch (e) {} calInfo(); load(); }
+$('off').addEventListener('change', () => setOff(+$('off').value || 0));
+// harga asli sumber (tanpa selisih) = harga chart - selisih
+const rawPx = () => bars.length ? bars[bars.length - 1].c - OFS() : null;
+function calInfo() {
+  $('calsum').textContent = OFS() ? `· selisih ${OFS() > 0 ? '+' : ''}${fx(OFS())}` : '';
+  $('calnote').textContent = `Selisih yang dipakai sekarang: ${OFS() > 0 ? '+' : ''}${fx(OFS())} dolar.` + (st.autocal ? ' Mode otomatis aktif.' : ' Cek lagi sesekali; selisih PAXG bisa berubah.');
+}
+$('calbtn').addEventListener('click', () => {
+  const v = +$('tvp').value, r = rawPx();
+  if (st.sym !== 'XAU') { $('calnote').textContent = 'Pilih XAUUSD dulu.'; return; }
+  if (!v || r == null || Math.abs(v - r) > 200) { $('calnote').textContent = 'Harga tidak valid (harus dekat harga chart).'; return; }
+  st.autocal = false; $('autocal').checked = false; $('tvp').value = ''; setOff(v - r);
+});
+async function autoCal() {
+  if (!st.autocal || st.sym !== 'XAU' || !bars.length) return;
+  try {
+    const j = await getJ('https://api.gold-api.com/price/XAU'), spot = +j.price, r = rawPx();
+    if (!spot || r == null || Math.abs(spot - r) > 200) throw new Error('harga tidak wajar');
+    if (Math.abs(spot - r - OFS()) >= 0.5) setOff(spot - r); else calInfo();
+    $('calnote').textContent += ` Spot terakhir ${fx(spot)} (${new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB).`;
+  } catch (e) { $('calnote').textContent = 'Sumber spot otomatis tidak bisa diakses dari jaringan ini. Pakai cara manual di atas.'; }
+}
+$('autocal').checked = !!st.autocal;
+$('autocal').addEventListener('change', () => { st.autocal = $('autocal').checked; try { localStorage.setItem('xchart', JSON.stringify(st)); } catch (e) {} calInfo(); autoCal(); });
+setInterval(autoCal, 300000);
+calInfo();
 load(); if (st.view === 'tv') setView('tv');
 }
 </script>
