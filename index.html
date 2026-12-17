@@ -70,6 +70,7 @@ summary{cursor:pointer;font-weight:600;color:var(--sky);padding:8px 0;min-height
 .bd.b{background:rgba(38,166,154,.22);color:var(--up)}.bd.s{background:rgba(239,83,80,.22);color:var(--dn)}.bd.n{background:var(--line);color:var(--mute)}
 .sc{display:flex;gap:4px;margin:6px 0}.sc i{flex:1;height:8px;border-radius:3px;background:var(--line)}.sc i.b{background:var(--up)}.sc i.s{background:var(--dn)}
 .cs{font-size:18px;font-weight:800}
+.vbox{margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}.vbox .ck{margin-top:0;color:var(--ink)}.vbox .ck input{width:20px;height:20px}
 @media(max-width:860px){main{grid-template-columns:1fr;height:auto}#wrap{height:62vh}aside{border-left:0;border-top:1px solid var(--line)}}
 </style>
 </head>
@@ -86,6 +87,9 @@ summary{cursor:pointer;font-weight:600;color:var(--sky);padding:8px 0;min-height
   <aside>
     <div id="verdict" class="vd"><div class="vt">Memuat…</div></div>
     <div id="rnv" class="vd" style="margin-top:10px" hidden><div class="vt">Memuat…</div></div>
+    <div class="vbox"><label class="ck"><input type="checkbox" id="vol"> <b>Tampilkan tekanan beli/jual &amp; lonjakan volume</b></label>
+      <div class="note">Batang di bawah chart: <span class="bull">hijau = pembeli dominan</span>, <span class="bear">merah = penjual dominan</span>. Titik oranye di atas candle = volume di atas 2× rata-rata.</div>
+      <p class="note" id="volnote" style="margin:4px 0 0"></p></div>
     <details id="d-conf" open><summary>Konfirmasi indikator <span id="confsum" class="note"></span></summary>
       <div id="conf"><p class="note">Memuat…</p></div>
     </details>
@@ -105,8 +109,6 @@ summary{cursor:pointer;font-weight:600;color:var(--sky);padding:8px 0;min-height
       <label for="risk">Risiko per trade (%)</label><input id="risk" type="number" inputmode="decimal" step="0.1" value="0.5">
       <label for="csz">Ukuran kontrak 1 lot (emas biasanya 100, BTC biasanya 1; cek di broker)</label><input id="csz" type="number" inputmode="decimal" value="100">
       <label for="off">Selisih harga (harga broker dikurangi harga app, dalam dolar; 0 jika sama)</label><input id="off" type="number" inputmode="decimal" step="0.01" value="0">
-      <label class="ck"><input type="checkbox" id="vol"> Tampilkan tekanan beli/jual (batang bawah) dan lonjakan volume (titik oranye)</label>
-      <p class="note" id="volnote"></p>
       <div class="note" id="lotinfo"></div>
     </details>
 
@@ -265,7 +267,8 @@ function drawOverlay() {
     g.fillText((z.side === 1 ? 'Demand' : 'Supply') + (z.valid ? ' • entry' : ''), x1 + 4, Math.min(y1, y2) - 3);
   }
   if (st.vol) for (const i of volSpk) {
-    const b = bars[i], x = chart.timeScale().timeToCoordinate(b.time), y = cs.priceToCoordinate(b.h);
+    const b = bars[i]; if (!b) continue;
+    const x = chart.timeScale().timeToCoordinate(b.time), y = cs.priceToCoordinate(b.h);
     if (x == null || y == null) continue;
     g.fillStyle = '#ff7a1a'; g.beginPath(); g.arc(x, y - 9, 4, 0, Math.PI * 2); g.fill();
   }
@@ -278,7 +281,7 @@ let ovKey = '';
 (function ovLoop() {
   const r = chart.timeScale().getVisibleLogicalRange(), w = $('wrap');
   const key = [r && r.from, r && r.to, w.clientWidth, w.clientHeight, cs && cs.coordinateToPrice(0), cs && cs.coordinateToPrice(w.clientHeight), bars.length, zones.length, zones[0] && zones[0].k, st.sym, st.tf].join('|');
-  if (key !== ovKey) { ovKey = key; drawOverlay(); }
+  if (key !== ovKey) { ovKey = key; try { drawOverlay(); } catch (e) { console.error(e); } }
   requestAnimationFrame(ovLoop);
 })();
 new ResizeObserver(() => requestAnimationFrame(drawOverlay)).observe($('wrap'));
@@ -397,7 +400,7 @@ async function getHist(s, tf, n) {
 async function load() {
   const id = ++loadId; stopLive();
   try { localStorage.setItem('xchart', JSON.stringify(st)); } catch (e) {}
-  renderButtons(); rnM5 = []; rnH1 = []; rnH1At = 0; $('status').textContent = 'Memuat…'; bars = []; zones = []; cs.setMarkers([]); $('bt').innerHTML = $('tl').innerHTML = '';
+  renderButtons(); rnM5 = []; rnH1 = []; rnH1At = 0; $('status').textContent = 'Memuat…'; bars = []; zones = []; volSpk = []; cs.setMarkers([]); $('bt').innerHTML = $('tl').innerHTML = '';
   if (st.view === 'tv') showTV();
   const errs = [];
   for (const s of SYMS[st.sym].sources) {
