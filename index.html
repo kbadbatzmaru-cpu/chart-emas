@@ -424,22 +424,23 @@ function tick() { const l = bars[bars.length - 1]; if (l) $('price').textContent
 
 let autoCalDone = false, pingT = null, pollT = null, lastMsg = 0, lastPoll = 0;
 function stopLive() { if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} ws = null; } clearInterval(pingT); clearInterval(pollT); }
-// Cadangan: kalau WebSocket diam > 12 detik (diblokir provider / putus), ambil candle terbaru lewat REST tiap 5 detik
+// Cadangan: kalau WebSocket diam > 5 detik (diblokir provider / putus), ambil candle terbaru lewat REST tiap 2 detik
 function startPoll(id) {
   clearInterval(pollT); lastMsg = Date.now(); let busy = false;
   pollT = setInterval(async () => {
-    if (id !== loadId || busy || Date.now() - lastMsg < 12000 || !bars.length) return;
+    if (id !== loadId || busy || Date.now() - lastMsg < 5000 || !bars.length) return;
     busy = true;
     try {
       const k = await getK(src, st.tf, 2); if (id !== loadId || !k.length) return;
       const last = bars[bars.length - 1], cur = k[k.length - 1], prev = k[k.length - 2];
       if (cur.time > last.time && prev && prev.time === last.time) applyBar(prev, true, id);
       applyBar(cur, false, id);
-      lastPoll = Date.now(); $('status').textContent = 'Live (cadangan REST tiap 5 detik) · ' + src.name;
+      lastPoll = Date.now(); $('status').textContent = 'Live (cadangan, update tiap 2 detik) · ' + src.name + ' · ' + clk();
     } catch (e) { $('status').textContent = 'Koneksi harga bermasalah, mencoba lagi…'; }
     finally { busy = false; }
-  }, 5000);
+  }, 2000);
 }
+const clk = () => new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' });
 function applyBar(b, closed, id) {
   if (id !== loadId) return;
   const last = bars[bars.length - 1];
@@ -473,7 +474,7 @@ function connect(id) {
     };
   }
   ws.addEventListener('open', () => { $('status').textContent = 'Live · ' + s.name; });
-  ws.addEventListener('message', () => { if (Date.now() - lastMsg > 12000) $('status').textContent = 'Live · ' + s.name; lastMsg = Date.now(); });
+  ws.addEventListener('message', () => { lastMsg = Date.now(); $('status').textContent = 'Live · ' + s.name + ' · ' + clk(); });
   ws.onclose = () => { clearInterval(pingT); if (id === loadId) { if (Date.now() - lastPoll > 10000) $('status').textContent = 'Terputus, menyambung ulang…'; setTimeout(() => id === loadId && connect(id), 3000); } };
 }
 
