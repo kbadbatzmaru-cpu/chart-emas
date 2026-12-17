@@ -63,6 +63,13 @@ tr.tr{cursor:pointer}tr.tr:hover{background:var(--line)}
 .lv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin-top:10px;font-size:15px}.lv b{text-align:right;font-variant-numeric:tabular-nums}
 details{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
 summary{cursor:pointer;font-weight:600;color:var(--sky);padding:8px 0;min-height:40px}
+.ci{padding:7px 0;border-bottom:1px solid var(--line)}
+.ci .h{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:14px;font-weight:600}
+.ci .d{font-size:12px;color:var(--mute);margin-top:2px}.ci .d b{color:var(--ink);font-variant-numeric:tabular-nums}
+.bd{font-size:12px;font-weight:700;padding:2px 9px;border-radius:10px;white-space:nowrap}
+.bd.b{background:rgba(38,166,154,.22);color:var(--up)}.bd.s{background:rgba(239,83,80,.22);color:var(--dn)}.bd.n{background:var(--line);color:var(--mute)}
+.sc{display:flex;gap:4px;margin:6px 0}.sc i{flex:1;height:8px;border-radius:3px;background:var(--line)}.sc i.b{background:var(--up)}.sc i.s{background:var(--dn)}
+.cs{font-size:18px;font-weight:800}
 @media(max-width:860px){main{grid-template-columns:1fr;height:auto}#wrap{height:62vh}aside{border-left:0;border-top:1px solid var(--line)}}
 </style>
 </head>
@@ -79,6 +86,9 @@ summary{cursor:pointer;font-weight:600;color:var(--sky);padding:8px 0;min-height
   <aside>
     <div id="verdict" class="vd"><div class="vt">Memuat…</div></div>
     <div id="rnv" class="vd" style="margin-top:10px" hidden><div class="vt">Memuat…</div></div>
+    <details id="d-conf" open><summary>Konfirmasi indikator <span id="confsum" class="note"></span></summary>
+      <div id="conf"><p class="note">Memuat…</p></div>
+    </details>
     <button class="btn" id="copy">Salin analisis untuk dikirim ke Claude</button>
     <div class="note" id="copied"></div>
 
@@ -308,7 +318,7 @@ function analyse() {
       <div class="note">Risiko ${fx(z.risk)} · lot cent ${lot >= 0.01 ? lot.toFixed(2) : '<0,01 (lewati)'} · umur ${z.age} candle</div></div>`;
   }).join('') : '<p class="note">Tidak ada zona yang belum tersentuh di dekat harga.</p>';
   $('lotinfo').textContent = `Risiko = ${fx((+$('bal').value || 0) * (+$('risk').value || 0) / 100)} USC. Lot = risiko ÷ (jarak SL × ukuran kontrak), untuk akun cent.`;
-  drawOverlay(); renderVerdict();
+  drawOverlay(); renderVerdict(); confluence();
 }
 
 function swing() {
@@ -469,10 +479,110 @@ $('copy').addEventListener('click', async () => {
   const l = bars[bars.length - 1]; if (!l) return;
   const lines = [$('verdict').innerText.replace(/\n+/g, ' | '), ...($('rnv').hidden ? [] : [$('rnv').innerText.replace(/\n+/g, ' | ')]), `${SYMS[st.sym].label} ${st.tf.toUpperCase()} harga ${fx(l.c)} (${src.name}), ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`,
     ...[...document.querySelectorAll('#sum .row,#swing .row')].map(r => r.innerText.replace('\n', ': ')),
+    'Konfirmasi indikator: ' + $('confsum').innerText, ...[...document.querySelectorAll('#conf .ci')].map(r => '- ' + r.innerText.replace(/\n+/g, ' | ')),
     'Zona:', ...[...document.querySelectorAll('#zones .z')].map(z => '- ' + z.innerText.replace(/\n/g, ' | '))];
   try { await navigator.clipboard.writeText(lines.join('\n')); $('copied').textContent = 'Tersalin. Tempel di thread Claude.'; }
   catch (e) { $('copied').textContent = 'Gagal menyalin otomatis; blok teks panel lalu salin manual.'; }
 });
+
+// ---------- Panel konfirmasi 7 indikator (pertimbangan tambahan, bukan strategi backtest) ----------
+function rsiArr(c, n = 14) { // RSI Wilder
+  const out = c.map(() => NaN); let g = 0, l = 0;
+  for (let i = 1; i < c.length; i++) {
+    const d = c[i] - c[i - 1], u = Math.max(d, 0), w = Math.max(-d, 0);
+    if (i <= n) { g += u; l += w; if (i < n) continue; g /= n; l /= n; }
+    else { g = (g * (n - 1) + u) / n; l = (l * (n - 1) + w) / n; }
+    out[i] = l ? 100 - 100 / (1 + g / l) : 100;
+  }
+  return out;
+}
+function candlePattern(B, a) {
+  const n = B.length - 1, x1 = B[n - 2], x2 = B[n - 1], x3 = B[n];
+  const body = x => Math.abs(x.c - x.o), rng = x => x.h - x.l, bull = x => x.c > x.o, bear = x => x.c < x.o;
+  const mid1 = (x1.o + x1.c) / 2;
+  if (bear(x1) && body(x1) > 0.5 * a && body(x2) < 0.5 * body(x1) && bull(x3) && x3.c > mid1) return [1, 'Morning star (3 candle)', 'turun kuat, ragu, lalu hijau menutup di atas setengah candle pertama'];
+  if (bull(x1) && body(x1) > 0.5 * a && body(x2) < 0.5 * body(x1) && bear(x3) && x3.c < mid1) return [-1, 'Evening star (3 candle)', 'naik kuat, ragu, lalu merah menutup di bawah setengah candle pertama'];
+  const solid = x => body(x) >= 0.5 * rng(x) && rng(x) > 0.3 * a;
+  if ([x1, x2, x3].every(x => bull(x) && solid(x)) && x2.c > x1.c && x3.c > x2.c) return [1, 'Three white soldiers', '3 candle hijau berbadan penuh, tiap close makin tinggi'];
+  if ([x1, x2, x3].every(x => bear(x) && solid(x)) && x2.c < x1.c && x3.c < x2.c) return [-1, 'Three black crows', '3 candle merah berbadan penuh, tiap close makin rendah'];
+  if (bear(x2) && bull(x3) && x3.c >= x2.o && x3.o <= x2.c && body(x3) > body(x2)) return [1, 'Bullish engulfing', 'candle hijau terakhir menelan badan candle merah sebelumnya'];
+  if (bull(x2) && bear(x3) && x3.c <= x2.o && x3.o >= x2.c && body(x3) > body(x2)) return [-1, 'Bearish engulfing', 'candle merah terakhir menelan badan candle hijau sebelumnya'];
+  if (rng(x3) > 0.5 * a) {
+    const lo = Math.min(x3.o, x3.c) - x3.l, hi = x3.h - Math.max(x3.o, x3.c);
+    if (lo >= 2 * body(x3) && lo >= 0.6 * rng(x3) && x3.l <= Math.min(x1.l, x2.l)) return [1, 'Hammer / pin bar bawah', 'ekor bawah panjang di titik terendah: pembeli menolak harga turun'];
+    if (hi >= 2 * body(x3) && hi >= 0.6 * rng(x3) && x3.h >= Math.max(x1.h, x2.h)) return [-1, 'Shooting star / pin bar atas', 'ekor atas panjang di titik tertinggi: penjual menolak harga naik'];
+  }
+  return [0, 'Belum ada pola', 'tidak ada engulfing, pin bar, star, atau 3 soldiers/crows di 3 candle terakhir'];
+}
+function confluence() {
+  if (bars.length < 230) return;
+  const B = bars.slice(0, -1), n = B.length - 1, px = bars[bars.length - 1].c; // indikator dari candle yang sudah tutup, lokasi dari harga sekarang
+  const c = B.map(x => x.c), a = atr(B)[n], items = [];
+  const add = (name, sig, val, why) => items.push({ name, sig, val, why });
+  // 1. RSI
+  const R = rsiArr(c), r = R[n], rp = R[n - 1];
+  add('1. RSI(14)', r <= 30 ? 1 : r >= 70 ? -1 : 0, r.toFixed(1),
+    r <= 30 ? 'jenuh jual (oversold): peluang pantul naik' : r >= 70 ? 'jenuh beli (overbought): peluang turun'
+      : `belum jenuh; ${r >= 50 ? 'di atas' : 'di bawah'} 50 dan sedang ${r > rp ? 'naik' : 'turun'}. Buy jika ≤30, sell jika ≥70`);
+  // 2. Fibonacci swing 100 candle terakhir
+  const seg = B.slice(-100); let iH = 0, iL = 0;
+  seg.forEach((x, i) => { if (x.h > seg[iH].h) iH = i; if (x.l < seg[iL].l) iL = i; });
+  const H = seg[iH].h, Lo = seg[iL].l, pos = (px - Lo) / (H - Lo) * 100, upLeg = iL < iH;
+  const lv = f => upLeg ? H - f * (H - Lo) : Lo + f * (H - Lo); // level koreksi dari arah gerak terakhir
+  const ret = upLeg ? 100 - pos : pos;
+  const fs = pos < 0 || pos > 100 ? 0 : pos < 45 ? 1 : pos > 55 ? -1 : 0;
+  add('2. Fibonacci', fs, `${pos.toFixed(0)}%`,
+    (pos < 0 || pos > 100 ? `harga keluar dari range swing (${fx(Lo)} – ${fx(H)}): breakout, Fibonacci belum berlaku`
+      : `posisi ${pos.toFixed(0)}% dari low ${fx(Lo)} ke high ${fx(H)} → ${pos < 45 ? '<b>diskon</b> (area buy, di bawah 50%)' : pos > 55 ? '<b>premium</b> (area sell, di atas 50%)' : 'dekat 50% (equilibrium)'}. `
+        + `Gerak terakhir ${upLeg ? 'naik' : 'turun'}, sudah koreksi ${ret.toFixed(0)}%${ret >= 61.8 && ret <= 78.6 ? ' (golden zone 61,8–78,6%)' : ''}. `)
+      + `Level: 38,2% <b>${fx(lv(0.382))}</b> · 50% <b>${fx(lv(0.5))}</b> · 61,8% <b>${fx(lv(0.618))}</b> · 78,6% <b>${fx(lv(0.786))}</b>`);
+  // 3. Tren EMA (saran tambahan)
+  const E20 = ema(c, 20)[n], E50 = ema(c, 50)[n], E200 = ema(c, 200)[n];
+  const es = px > E200 && E20 > E50 ? 1 : px < E200 && E20 < E50 ? -1 : 0;
+  add('3. Tren EMA 20/50/200', es, px > E200 ? 'di atas 200' : 'di bawah 200',
+    `EMA20 ${fx(E20)} ${E20 > E50 ? '>' : '<'} EMA50 ${fx(E50)}; EMA200 ${fx(E200)}. ${es ? (es > 0 ? 'Tren naik searah' : 'Tren turun searah') : 'Campur: tren belum kompak'}`);
+  // 4. MACD (saran tambahan)
+  const E26 = ema(c, 26), m = ema(c, 12).map((v, i) => v - E26[i]), sg = ema(m, 9), hs = m[n] - sg[n], hp = m[n - 1] - sg[n - 1];
+  add('4. MACD (12,26,9)', hs > 0 ? 1 : hs < 0 ? -1 : 0, (hs >= 0 ? '+' : '') + fx(hs),
+    `garis MACD ${hs > 0 ? 'di atas' : 'di bawah'} signal, histogram ${Math.abs(hs) > Math.abs(hp) ? 'menguat' : 'melemah'}${Math.sign(hs) !== Math.sign(hp) ? ' (baru saja cross)' : ''}`);
+  // 5. Pola candle
+  const cp = candlePattern(B, a);
+  add('5. Pola candlestick', cp[0], cp[1], cp[2] + ' (candle yang sudah tutup)');
+  // 6. Order block / supply-demand: zona yang belum ditembus close
+  const live = rawZones(bars).filter(z => z.born < bars.length - 1 && bars.length - z.k < 300 && !bars.slice(z.born + 1).some(x => z.side === 1 ? x.c < z.bot : x.c > z.top));
+  const inZ = live.filter(z => px >= z.bot - 0.25 * a && px <= z.top + 0.25 * a);
+  const zd = inZ.some(z => z.side === 1), zs = inZ.some(z => z.side === -1);
+  const nd = live.filter(z => z.side === 1 && z.top < px).sort((p, q) => q.top - p.top)[0], ns = live.filter(z => z.side === -1 && z.bot > px).sort((p, q) => p.bot - q.bot)[0];
+  add('6. Order block (supply/demand)', zd && !zs ? 1 : zs && !zd ? -1 : 0, inZ.length ? 'di dalam zona' : 'di luar zona',
+    inZ.length ? inZ.map(z => `${z.side === 1 ? 'Demand' : 'Supply'} <b>${fx(z.bot)} – ${fx(z.top)}</b>`).join(', ') + (zd && zs ? ': demand dan supply bertumpuk, netral' : '')
+      : `demand terdekat ${nd ? `<b>${fx(nd.bot)} – ${fx(nd.top)}</b> (${fx(px - nd.top)} di bawah)` : 'tidak ada'}; supply terdekat ${ns ? `<b>${fx(ns.bot)} – ${fx(ns.top)}</b> (${fx(ns.bot - px)} di atas)` : 'tidak ada'}`);
+  // 7. Support / resistance: swing high-low besar (fractal 5 kiri 5 kanan, 200 candle) + garis $50 untuk emas
+  const lvls = [];
+  for (let i = Math.max(5, n - 200); i <= n - 5; i++) {
+    const w = B.slice(i - 5, i + 6);
+    if (B[i].h === Math.max(...w.map(x => x.h))) lvls.push({ p: B[i].h, t: 'swing high' });
+    if (B[i].l === Math.min(...w.map(x => x.l))) lvls.push({ p: B[i].l, t: 'swing low' });
+  }
+  if (st.sym === 'XAU') { const b50 = Math.floor(px / 50) * 50; lvls.push({ p: b50, t: 'angka bulat $50' }, { p: b50 + 50, t: 'angka bulat $50' }); }
+  const sup = lvls.filter(x => x.p <= px).sort((p, q) => q.p - p.p)[0], res = lvls.filter(x => x.p > px).sort((p, q) => p.p - q.p)[0];
+  const nearS = sup && px - sup.p <= 0.5 * a, nearR = res && res.p - px <= 0.5 * a;
+  add('7. Support / resistance', nearS && !nearR ? 1 : nearR && !nearS ? -1 : 0, nearS && !nearR ? 'di support' : nearR && !nearS ? 'di resistance' : nearS ? 'terjepit' : 'di tengah',
+    `support ${sup ? `<b>${fx(sup.p)}</b> (${sup.t}, ${fx(px - sup.p)} di bawah)` : '–'}; resistance ${res ? `<b>${fx(res.p)}</b> (${res.t}, ${fx(res.p - px)} di atas)`  : '–'}. Dianggap "di level" jika jaraknya ≤ ½ ATR (${fx(0.5 * a)})`);
+
+  const nb = items.filter(x => x.sig > 0).length, ns2 = items.filter(x => x.sig < 0).length, nn = items.length - nb - ns2;
+  const lead = nb > ns2 ? 1 : ns2 > nb ? -1 : 0, top = Math.max(nb, ns2), opp = Math.min(nb, ns2);
+  const lvl = !lead ? 'Berimbang: tidak ada arah, sebaiknya tunggu' : top >= 5 && opp <= 1 ? 'Konfirmasi kuat' : top >= 4 ? 'Konfirmasi sedang' : 'Konfirmasi lemah';
+  const vcls = $('verdict').className, vs = /\bbuy\b/.test(vcls) ? 1 : /\bsell\b/.test(vcls) ? -1 : 0;
+  const clash = vs && lead && vs !== lead ? `<p class="note bear">Mayoritas indikator berlawanan dengan panel utama (Siap ${vs > 0 ? 'Buy' : 'Sell'}). Pertimbangkan tunggu.</p>` : '';
+  const head = lead ? `<span class="${lead > 0 ? 'bull' : 'bear'}">${top} dari 7 ${lead > 0 ? 'Buy' : 'Sell'}</span>` : `<span>${nb} Buy · ${ns2} Sell</span>`;
+  $('confsum').textContent = lead ? `· ${top}/7 ${lead > 0 ? 'Buy' : 'Sell'}` : `· ${nb} Buy / ${ns2} Sell`;
+  const BD = { 1: ['b', 'Buy'], '-1': ['s', 'Sell'], 0: ['n', 'Netral'] };
+  $('conf').innerHTML = `<div class="cs">${head}</div>
+    <div class="sc">${items.map(x => `<i class="${BD[x.sig][0]}"></i>`).join('')}</div>
+    <div class="note"><b>${lvl}</b> · Buy ${nb} · Sell ${ns2} · Netral ${nn} (timeframe ${st.tf.toUpperCase()})</div>${clash}`
+    + items.map(x => `<div class="ci"><div class="h"><span>${x.name}</span><span><span class="note">${x.val}</span> <span class="bd ${BD[x.sig][0]}">${BD[x.sig][1]}</span></span></div><div class="d">${x.why}</div></div>`).join('')
+    + `<p class="note">Hanya pertimbangan tambahan, bukan sinyal pasti dan bukan hasil backtest. Keputusan entry tetap ikut panel di atas. No. 3 (tren EMA) dan 4 (MACD) adalah indikator tambahan saran Claude: EMA menjaga Anda searah tren, MACD menunjukkan momentum sedang menguat atau melemah.</p>`;
+}
 
 function renderVerdict() {
   const v = $('verdict'); if (!bars.length) return;
